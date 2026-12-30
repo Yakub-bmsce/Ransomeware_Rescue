@@ -321,12 +321,13 @@ async function loadFiles() {
                 </td>
                 <td>${threatBadge}</td>
                 <td>
-                    <div style="display:flex; gap:6px;">
-                        <button class="btn btn-secondary btn-sm" onclick="previewSandboxFile('${f.file_id}')" title="View Live Sandbox File">Preview</button>
-                        <button class="btn btn-secondary btn-sm" onclick="createManualBackup('${f.file_id}')" title="Create Snapshot">Snapshot</button>
-                        <button class="btn btn-emerald btn-sm" onclick="verifySingleFile('${f.file_id}')" title="Verify SHA-256">Verify</button>
-                        <button class="btn btn-secondary btn-sm" onclick="openVersionsModal('${f.file_id}', '${escapeHtml(f.filename)}')">Versions</button>
-                        <button class="btn btn-sm" onclick="jumpToRecovery('${f.file_id}')" style="background:#2563eb;">Restore</button>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn btn-secondary btn-sm" onclick="previewSandboxFile('${escapeHtml(f.file_id)}')" title="View Live Sandbox File">Preview</button>
+                        <button class="btn btn-secondary btn-sm" onclick="openEditModal('${escapeHtml(f.file_id)}', '${escapeHtml(f.filename)}')" title="Edit / Upload New Version (Authorized)" style="border-color:var(--cyan); color:var(--cyan);">Edit</button>
+                        <button class="btn btn-secondary btn-sm" onclick="createManualBackup('${escapeHtml(f.file_id)}')" title="Create Snapshot">Snapshot</button>
+                        <button class="btn btn-emerald btn-sm" onclick="verifySingleFile('${escapeHtml(f.file_id)}')" title="Verify SHA-256">Verify</button>
+                        <button class="btn btn-secondary btn-sm" onclick="openVersionsModal('${escapeHtml(f.file_id)}', '${escapeHtml(f.filename)}')">Versions</button>
+                        <button class="btn btn-sm" onclick="jumpToRecovery('${escapeHtml(f.file_id)}')" style="background:#2563eb;">Restore</button>
                     </div>
                 </td>
             `;
@@ -503,10 +504,13 @@ async function compareLocalFileHash() {
                         <strong>Vault Clean Hash:</strong> ${expectedSha256}
                     </div>
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                        <button class="btn btn-emerald btn-sm" onclick="window.location.href='/demo/download/${fileId}'">
+                        <button class="btn btn-emerald btn-sm" onclick="window.location.href='/demo/download/${escapeHtml(fileId)}'">
                             Download Clean Original File
                         </button>
-                        <button class="btn btn-secondary btn-sm" onclick="jumpToRecovery('${fileId}')">
+                        <button class="btn btn-sm" onclick="approveLocalFileInput('${escapeHtml(fileId)}')" style="background:#0284c7;">
+                            I Edited This Myself (Save New Version)
+                        </button>
+                        <button class="btn btn-secondary btn-sm" onclick="jumpToRecovery('${escapeHtml(fileId)}')">
                             Open Recovery Centre
                         </button>
                     </div>
@@ -588,7 +592,12 @@ function renderIntegrityRows(reports) {
             <td>${expHash}</td>
             <td><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(r.checked_at ? r.checked_at.substring(0, 19).replace('T', ' ') : 'Just now')}</span></td>
             <td>
-                ${!isOk ? `<button class="btn btn-rose btn-sm" onclick="jumpToRecovery('${r.file_id}')">Rescue File</button>` : `<button class="btn btn-secondary btn-sm" onclick="openVersionsModal('${r.file_id}', '')">History</button>`}
+                ${!isOk ? `
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn btn-rose btn-sm" onclick="jumpToRecovery('${escapeHtml(r.file_id)}')">Rescue File</button>
+                        ${r.status === 'TAMPERED_LOCAL_FILE' ? `<button class="btn btn-sm" onclick="approveLinkedLocalFile('${escapeHtml(r.file_id)}')" style="background:#0284c7;">Approve My Edit</button>` : ''}
+                    </div>
+                ` : `<button class="btn btn-secondary btn-sm" onclick="openVersionsModal('${escapeHtml(r.file_id)}', '')">History</button>`}
             </td>
         `;
         tbody.appendChild(tr);
@@ -874,6 +883,131 @@ async function openVersionsModal(fileId, filename) {
     if (body) body.innerHTML = html;
 }
 
+// Authorized File Edit & New Version Modal
+async function openEditModal(fileId, filename) {
+    const modalTitle = document.getElementById('modalTitle');
+    const body = document.getElementById('modalBody');
+    const modal = document.getElementById('quickModal');
+
+    if (modalTitle) modalTitle.textContent = `Authorized Edit: ${filename || fileId}`;
+    if (body) body.innerHTML = `<p style="color:var(--text-muted);">Loading current file content...</p>`;
+    if (modal) modal.style.display = 'flex';
+
+    let currentText = '';
+    try {
+        const resp = await fetch(`/demo/preview/${encodeURIComponent(fileId)}`);
+        const res = await resp.json();
+        if (resp.ok && res.ok && res.data && res.data.exists) {
+            currentText = res.data.content || '';
+        }
+    } catch { /* ignore */ }
+
+    if (body) {
+        body.innerHTML = `
+            <p style="font-size:12px; color:var(--text-muted); margin-bottom:10px;">
+                Saving an edit here creates a new encrypted snapshot (<strong>v+1</strong>) and updates the Vault's trusted hash so your file stays <strong>PROTECTED</strong>.
+            </p>
+            <label class="field-label">Edit Text Content</label>
+            <textarea id="editFileTextarea" class="text-input" rows="8" style="font-family:'JetBrains Mono',monospace; font-size:12px; width:100%; margin-bottom:12px; resize:vertical;">${escapeHtml(currentText)}</textarea>
+            <button class="btn btn-emerald" onclick="submitAuthorizedTextEdit('${escapeHtml(fileId)}')" style="width:100%; margin-bottom:18px;">
+                Save Authorized Edit (New Snapshot)
+            </button>
+            <hr style="border:none; border-top:1px solid var(--border-subtle); margin-bottom:14px;">
+            <label class="field-label">Or Upload Updated File From Computer (Any File Type)</label>
+            <div style="display:flex; gap:10px; align-items:center;">
+                <input type="file" id="editUploadFileInput" class="text-input" style="padding:7px 12px; flex:1;">
+                <button class="btn" onclick="submitAuthorizedFileUpload('${escapeHtml(fileId)}')">Upload New Version</button>
+            </div>
+        `;
+    }
+}
+
+function utf8ToBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin);
+}
+
+async function submitAuthorizedTextEdit(fileId) {
+    const textarea = document.getElementById('editFileTextarea');
+    if (!textarea) return;
+    const b64 = utf8ToBase64(textarea.value);
+
+    const res = await api(`/files/${encodeURIComponent(fileId)}`, 'PUT', {
+        content_b64: b64
+    }, 'Authorized File Edit');
+
+    if (res && res.ok) {
+        closeModal();
+        toast('Authorized edit saved! New encrypted snapshot created and status remains PROTECTED.', 'success');
+        await loadDashboardMetrics();
+        await loadFiles();
+    }
+}
+
+async function submitAuthorizedFileUpload(fileId) {
+    const input = document.getElementById('editUploadFileInput');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        toast('Please choose an updated file first.', 'warning');
+        return;
+    }
+    await uploadUpdatedFileForId(fileId, file, () => closeModal());
+}
+
+async function approveLocalFileInput(fileId) {
+    const input = document.getElementById('localCompareInput');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        toast('Please select your edited file first.', 'warning');
+        return;
+    }
+    await uploadUpdatedFileForId(fileId, file, () => {
+        const box = document.getElementById('localCompareResult');
+        if (box) box.style.display = 'none';
+    });
+}
+
+async function approveLinkedLocalFile(fileId) {
+    const handle = await getFileHandle(fileId);
+    if (!handle) {
+        toast('Linked file handle not found. Use Edit -> Upload New Version instead.', 'warning');
+        return;
+    }
+    try {
+        const file = await handle.getFile();
+        await uploadUpdatedFileForId(fileId, file, () => verifyAllVaultFiles());
+    } catch (err) {
+        toast('Could not read linked file: ' + err.message, 'error');
+    }
+}
+
+async function uploadUpdatedFileForId(fileId, file, onSuccess) {
+    try {
+        const formData = new FormData();
+        formData.append('file', file, file.name);
+        const resp = await fetch(`${API}/files/${encodeURIComponent(fileId)}`, {
+            method: 'PUT',
+            body: formData
+        });
+        const data = await resp.json();
+        const outputEl = document.getElementById('rawJsonOutput');
+        if (outputEl) outputEl.textContent = JSON.stringify({ http_status: resp.status, ...data }, null, 2);
+
+        if (resp.ok && data.ok !== false) {
+            toast('New authorized version saved! File is PROTECTED and VERIFIED.', 'success');
+            await loadDashboardMetrics();
+            await loadFiles();
+            if (onSuccess) await onSuccess();
+        } else {
+            toast(data.error?.message || 'Failed to save updated version.', 'error');
+        }
+    } catch (err) {
+        toast('Error saving updated version: ' + err.message, 'error');
+    }
+}
+
 function closeModal() {
     const modal = document.getElementById('quickModal');
     if (modal) modal.style.display = 'none';
@@ -885,7 +1019,8 @@ function escapeHtml(str) {
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 // DOM Setup

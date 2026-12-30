@@ -1,6 +1,6 @@
 {
-  "clean": true,
   "files_scanned": 37,
-  "findings": [],
-  "findings_count": 0
+  "findings_count": 0,
+  "clean": true,
+  "findings": []
 }

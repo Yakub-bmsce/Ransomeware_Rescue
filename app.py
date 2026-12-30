@@ -1,6 +1,7 @@
 import os
 import secrets
 import base64
+import sqlite3
 import time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from flask import (
     jsonify,
     send_file,
 )
+from werkzeug.security import generate_password_hash, check_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -227,34 +229,170 @@ def get_current_actor():
 
 
 # --------------------------------------------------
+# STUDENT ACCOUNT STORE (SIGNUP & LOGIN)
+# --------------------------------------------------
+
+USERS_DB_PATH = BASE_DIR / "runtime_vault" / "metadata" / "users.db"
+
+
+def _init_users_db() -> None:
+    USERS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(USERS_DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                student_id TEXT PRIMARY KEY,
+                student_name TEXT NOT NULL,
+                college_email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at REAL NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+_init_users_db()
+
+
+def create_student_account(student_id: str, student_name: str, college_email: str, password: str) -> tuple[bool, str]:
+    """Register a new student account with hashed password. Returns (ok, error_message)."""
+    _init_users_db()
+    with sqlite3.connect(USERS_DB_PATH) as conn:
+        existing_usn = conn.execute(
+            "SELECT 1 FROM users WHERE student_id = ?", (student_id,)
+        ).fetchone()
+        if existing_usn:
+            return False, f"An account with USN '{student_id}' is already registered. Please sign in."
+
+        existing_email = conn.execute(
+            "SELECT 1 FROM users WHERE college_email = ?", (college_email,)
+        ).fetchone()
+        if existing_email:
+            return False, f"An account with email '{college_email}' is already registered. Please sign in."
+
+        conn.execute(
+            "INSERT INTO users (student_id, student_name, college_email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+            (student_id, student_name, college_email, generate_password_hash(password), time.time()),
+        )
+        conn.commit()
+    return True, ""
+
+
+def authenticate_student_account(identifier: str, password: str) -> dict | None:
+    """Authenticate by USN or college email + password. Returns user dict or None."""
+    _init_users_db()
+    ident_clean = identifier.strip()
+    with sqlite3.connect(USERS_DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT student_id, student_name, college_email, password_hash FROM users WHERE student_id = ? OR college_email = ?",
+            (ident_clean.upper(), ident_clean.lower()),
+        ).fetchone()
+    if not row or not check_password_hash(row["password_hash"], password):
+        return None
+    return {
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "college_email": row["college_email"],
+    }
+
+
+def _start_2fa_session(student_id: str, student_name: str, college_email: str) -> None:
+    """Store pending 2FA session and dispatch OTP email."""
+    otp = f"{secrets.randbelow(900000) + 100000:06d}"
+    session["student_name"] = student_name
+    session["student_id"] = student_id
+    session["college_email"] = college_email
+    session["otp"] = otp
+    session["otp_expiry"] = time.time() + 300
+    session["two_factor_verified"] = False
+
+    _, delivery_mode = send_otp_email(college_email, otp, student_name, student_id)
+    session["delivery_mode"] = delivery_mode
+
+
+# --------------------------------------------------
 # AUTHENTICATION & DASHBOARD ROUTES
 # --------------------------------------------------
 
 @app.route("/", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        student_name = request.form.get("student_name", "").strip()
-        student_id = request.form.get("student_id", "").strip().upper()
-        college_email = request.form.get("college_email", "").strip().lower()
+        identifier = request.form.get("identifier", "").strip()
+        password = request.form.get("password", "")
 
-        if not student_name or not student_id or not college_email:
-            return render_template("login.html", error="Please provide your Full Name, USN, and College Email ID.")
+        if not identifier or not password:
+            return render_template(
+                "login.html",
+                identifier=identifier,
+                error="Please enter your USN (or College Email) and password.",
+            )
 
-        otp = f"{secrets.randbelow(900000) + 100000:06d}"
+        user = authenticate_student_account(identifier, password)
+        if not user:
+            return render_template(
+                "login.html",
+                identifier=identifier,
+                error="Invalid USN/Email or password. If you are new, please Sign Up first.",
+            )
 
-        session["student_name"] = student_name
-        session["student_id"] = student_id
-        session["college_email"] = college_email
-        session["otp"] = otp
-        session["otp_expiry"] = time.time() + 300
-        session["two_factor_verified"] = False
-
-        _, delivery_mode = send_otp_email(college_email, otp, student_name, student_id)
-        session["delivery_mode"] = delivery_mode
-
+        _start_2fa_session(user["student_id"], user["student_name"], user["college_email"])
         return redirect(url_for("verify_demo"))
 
     return render_template("login.html")
+
+
+@app.route("/signup", methods=["GET", "POST"])
+def signup():
+    if request.method == "POST":
+        student_name = request.form.get("student_name", "").strip()
+        student_id = request.form.get("student_id", "").strip().upper()
+        college_email = request.form.get("college_email", "").strip().lower()
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if not student_name or not student_id or not college_email or not password:
+            return render_template(
+                "signup.html",
+                student_name=student_name,
+                student_id=student_id,
+                college_email=college_email,
+                error="All fields are required.",
+            )
+
+        if len(password) < 6:
+            return render_template(
+                "signup.html",
+                student_name=student_name,
+                student_id=student_id,
+                college_email=college_email,
+                error="Password must be at least 6 characters long.",
+            )
+
+        if password != confirm_password:
+            return render_template(
+                "signup.html",
+                student_name=student_name,
+                student_id=student_id,
+                college_email=college_email,
+                error="Passwords do not match.",
+            )
+
+        ok, err_msg = create_student_account(student_id, student_name, college_email, password)
+        if not ok:
+            return render_template(
+                "signup.html",
+                student_name=student_name,
+                student_id=student_id,
+                college_email=college_email,
+                error=err_msg,
+            )
+
+        _start_2fa_session(student_id, student_name, college_email)
+        return redirect(url_for("verify_demo"))
+
+    return render_template("signup.html")
 
 
 @app.route("/verify", methods=["GET", "POST"])
@@ -344,6 +482,8 @@ def logout():
 def demo_preview_file(file_id: str):
     """Safely preview the live sandbox file content for demonstration."""
     actor = get_current_actor()
+    if not actor.two_factor_verified:
+        return jsonify({"ok": False, "error": {"message": "2FA verification required."}}), 403
     tracked = service.metadata.get_tracked_file(file_id)
     if not tracked or tracked.student_id != actor.actor_id:
         return jsonify({"ok": False, "error": {"message": "File not found or access denied."}}), 404
@@ -371,6 +511,8 @@ def demo_compare_local_file(file_id: str):
     """Compare an uploaded computer file's SHA-256 against the vault's known-good baseline."""
     import hashlib
     actor = get_current_actor()
+    if not actor.two_factor_verified:
+        return jsonify({"ok": False, "error": {"message": "2FA verification required."}}), 403
     tracked = service.metadata.get_tracked_file(file_id)
     if not tracked or tracked.student_id != actor.actor_id:
         return jsonify({"ok": False, "error": {"message": "Tracked file not found."}}), 404

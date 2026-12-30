@@ -1,10 +1,10 @@
 === Infrastructure First-Run Setup Check (MindMatrix PDF 2 Sec 6) ===
-Timestamp (UTC): 2026-11-27T09:34:48+00:00
+Timestamp (UTC): 2026-12-30T18:11:06+00:00
 OS: Windows 11 (AMD64)
-Python: 3.15.2
-Git: git version 2.51.2.windows.1
-Docker (optional): Docker version 29.7.2, build a7dcaa6
+Python: 3.13.7
+Git: git version 2.53.0.windows.1
+Docker (optional): WARNING: Error loading config file: open C:\Users\Asus expertbook\.docker\config.json: Access is denied.
 cryptography package: Pass (50.0.2)
-pytest package: Pass (9.2.0)
+pytest package: Blocked (No module named 'pytest')
 Workspace folders present: Pass
-Evidence writable: Pass (C:\Users\moham\OneDrive\Desktop\ransomware rescue\cyber_backup\evidence)
+Evidence writable: Pass (C:\Users\Asus expertbook\OneDrive\Desktop\rescue-1\Ransomware-Rescue\evidence)
