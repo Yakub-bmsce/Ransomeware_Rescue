@@ -6,6 +6,7 @@ All SQL queries use strict positional `?` placeholders (no string interpolation)
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from abc import ABC, abstractmethod
@@ -201,7 +202,8 @@ class SQLiteMetadataStore(MetadataStore):
         with self._lock:
             self._conn.execute("PRAGMA foreign_keys = ON")
             try:
-                self._conn.execute("PRAGMA journal_mode = WAL")
+                mode = "DELETE" if os.environ.get("FLOCI_ENV") else "WAL"
+                self._conn.execute(f"PRAGMA journal_mode = {mode}")
             except sqlite3.OperationalError:
                 pass
             self._conn.executescript(SCHEMA_SQL)

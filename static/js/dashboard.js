@@ -535,6 +535,9 @@ async function compareLocalFileHash() {
                         <button class="btn btn-secondary btn-sm" onclick="jumpToRecovery('${escapeHtml(fileId)}')">
                             Open Recovery Centre
                         </button>
+                        <button class="btn btn-secondary btn-sm" onclick="previewLocalVsVault('${escapeHtml(fileId)}')">
+                            Preview New vs Vault
+                        </button>
                     </div>
                 `;
                 playTamperAlertBeep();
@@ -542,7 +545,12 @@ async function compareLocalFileHash() {
             }
         }
     } catch (err) {
-        toast('Error comparing local file: ' + err.message, 'error');
+        if (String(err.message).includes('Failed to fetch')) {
+            if (fileInput) fileInput.value = '';
+            toast('File was modified on disk after you selected it—click "Choose file" again or click "Audit All Sandbox Files" below!', 'warning');
+        } else {
+            toast('Error comparing local file: ' + err.message, 'error');
+        }
     }
 }
 
@@ -707,7 +715,26 @@ async function executeRestore(fileId, versionId, versionNumber) {
     }, 'Restore Backup Version');
 
     if (res && res.data) {
-        toast(`File restored successfully! Restored hash matches verified baseline.`, 'success');
+        let syncedPc = false;
+        try {
+            const dlResp = await fetch(`/demo/download/${encodeURIComponent(fileId)}`);
+            if (dlResp.ok) {
+                const bytes = new Uint8Array(await dlResp.arrayBuffer());
+                syncedPc = await syncLinkedDiskFile(fileId, bytes);
+            }
+        } catch { /* ignore */ }
+
+        const statIntegrity = document.getElementById('statIntegrity');
+        if (statIntegrity) {
+            statIntegrity.textContent = '100%';
+            statIntegrity.style.color = 'var(--emerald)';
+        }
+        toast(
+            syncedPc
+                ? 'File restored in Vault & overwritten cleanly on your PC!'
+                : 'File restored in Vault! (Download clean copy to replace your PC file.)',
+            'success'
+        );
         await loadDashboardMetrics();
         await loadFiles();
         await loadRestorationHistory();
@@ -1047,7 +1074,9 @@ async function openEditModal(fileId, filename) {
                 Saving an edit here creates a new encrypted snapshot (<strong>v+1</strong>) and updates the Vault's trusted hash so your file stays <strong>PROTECTED</strong>.
             </p>
             <label class="field-label">Edit Text Content</label>
-            <textarea id="editFileTextarea" class="text-input" rows="8" style="font-family:'JetBrains Mono',monospace; font-size:12px; width:100%; margin-bottom:12px; resize:vertical;">${escapeHtml(currentText)}</textarea>
+            <textarea id="editFileTextarea" class="text-input" rows="7" style="font-family:'JetBrains Mono',monospace; font-size:12px; width:100%; margin-bottom:12px; resize:vertical;">${escapeHtml(currentText)}</textarea>
+            <label class="field-label" for="editConfirmPassword">Confirm Your Vault Password</label>
+            <input type="password" id="editConfirmPassword" class="text-input" placeholder="Enter your Vault password to authorize this edit" autocomplete="off" style="margin-bottom:12px;">
             <button class="btn btn-emerald" onclick="submitAuthorizedTextEdit('${escapeHtml(fileId)}')" style="width:100%; margin-bottom:18px;">
                 Save Authorized Edit (New Snapshot)
             </button>
@@ -1086,9 +1115,42 @@ async function syncLinkedDiskFile(fileId, contentData) {
     }
 }
 
+async function checkVaultPasswordForEdit(password, fileId) {
+    if (!password) {
+        toast('Please enter your Vault password to save this edit.', 'warning');
+        return false;
+    }
+    try {
+        const resp = await fetch('/demo/verify-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password, file_id: fileId })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) return true;
+        if (resp.status === 403) {
+            playTamperAlertBeep();
+            await loadSecurityEvents();
+        }
+        toast(data.error?.message || 'Incorrect Vault password. Edit blocked!', 'error');
+        return false;
+    } catch (err) {
+        toast('Error verifying password: ' + err.message, 'error');
+        return false;
+    }
+}
+
 async function submitAuthorizedTextEdit(fileId) {
     const textarea = document.getElementById('editFileTextarea');
+    const pwInput = document.getElementById('editConfirmPassword');
     if (!textarea) return;
+
+    const okPw = await checkVaultPasswordForEdit(pwInput ? pwInput.value : '', fileId);
+    if (!okPw) {
+        if (pwInput) { pwInput.value = ''; pwInput.focus(); }
+        return;
+    }
+
     const textVal = textarea.value;
     const b64 = utf8ToBase64(textVal);
 
@@ -1112,12 +1174,127 @@ async function submitAuthorizedTextEdit(fileId) {
 
 async function submitAuthorizedFileUpload(fileId) {
     const input = document.getElementById('editUploadFileInput');
+    const pwInput = document.getElementById('editConfirmPassword');
     const file = input && input.files && input.files[0];
     if (!file) {
         toast('Please choose an updated file first.', 'warning');
         return;
     }
+    const okPw = await checkVaultPasswordForEdit(pwInput ? pwInput.value : '', fileId);
+    if (!okPw) {
+        if (pwInput) { pwInput.value = ''; pwInput.focus(); }
+        return;
+    }
     await uploadUpdatedFileForId(fileId, file, () => closeModal());
+}
+
+async function previewLocalVsVault(fileId) {
+    const fileInput = document.getElementById('localCompareInput');
+    const localFile = fileInput && fileInput.files && fileInput.files[0];
+    const modalTitle = document.getElementById('modalTitle');
+    const body = document.getElementById('modalBody');
+    const modal = document.getElementById('quickModal');
+
+    if (modalTitle) modalTitle.textContent = 'Compare: Vault Clean vs Your PC File';
+    if (body) body.innerHTML = `<p style="color:var(--text-muted);">Loading comparison...</p>`;
+    if (modal) modal.style.display = 'flex';
+
+    let vaultText = '(Unable to load Vault copy)';
+    let vaultSize = 0;
+    try {
+        const resp = await fetch(`/demo/preview/${encodeURIComponent(fileId)}`);
+        const res = await resp.json();
+        if (resp.ok && res.ok && res.data) {
+            vaultText = res.data.content || '(Empty or binary file)';
+            vaultSize = res.data.size_bytes || 0;
+        }
+    } catch { /* ignore */ }
+
+    let localText = '(No local file selected)';
+    let localSize = 0;
+    if (localFile) {
+        localSize = localFile.size;
+        try {
+            const raw = await localFile.text();
+            localText = raw.slice(0, 2048);
+        } catch {
+            localText = '(Could not read local file as text)';
+        }
+    }
+
+    if (body) {
+        body.innerHTML = `
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                <div>
+                    <div style="font-size:11px; font-weight:700; color:var(--emerald); margin-bottom:6px; text-transform:uppercase;">
+                        Vault Clean Version (${vaultSize} B)
+                    </div>
+                    <pre style="background:rgba(22,16,14,0.85); border:1px solid rgba(117,218,192,0.35); padding:12px; border-radius:10px; color:#e2e8f0; font-family:'JetBrains Mono',monospace; font-size:11.5px; max-height:280px; overflow-y:auto; white-space:pre-wrap; word-break:break-word;">${escapeHtml(vaultText)}</pre>
+                </div>
+                <div>
+                    <div style="font-size:11px; font-weight:700; color:var(--rose); margin-bottom:6px; text-transform:uppercase;">
+                        Your New PC File (${localSize} B)
+                    </div>
+                    <pre style="background:rgba(22,16,14,0.85); border:1px solid rgba(255,145,119,0.4); padding:12px; border-radius:10px; color:#ffe4dc; font-family:'JetBrains Mono',monospace; font-size:11.5px; max-height:280px; overflow-y:auto; white-space:pre-wrap; word-break:break-word;">${escapeHtml(localText)}</pre>
+                </div>
+            </div>
+        `;
+    }
+}
+
+function promptPasswordToApproveEdit(fileId, mode) {
+    const modalTitle = document.getElementById('modalTitle');
+    const body = document.getElementById('modalBody');
+    const modal = document.getElementById('quickModal');
+
+    if (modalTitle) modalTitle.textContent = 'Authorize Your File Edit';
+    if (body) {
+        body.innerHTML = `
+            <p style="font-size:13px; color:var(--text-body); line-height:1.6; margin-bottom:14px;">
+                Enter your <strong>Vault Password</strong> to confirm you made this change and save it as a new protected version.
+            </p>
+            <label class="field-label" for="approveEditPassword">Vault Password</label>
+            <input type="password" id="approveEditPassword" class="text-input" placeholder="Enter your Vault password" autocomplete="off" style="margin-bottom:14px;">
+            <div style="display:flex; justify-content:flex-end; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                <button type="button" class="btn btn-emerald" onclick="confirmApproveEditWithPassword('${escapeHtml(fileId)}', '${mode}')">Confirm & Save New Version</button>
+            </div>
+        `;
+        setTimeout(() => document.getElementById('approveEditPassword')?.focus(), 50);
+    }
+    if (modal) modal.style.display = 'flex';
+}
+
+async function confirmApproveEditWithPassword(fileId, mode) {
+    const pwInput = document.getElementById('approveEditPassword');
+    const okPw = await checkVaultPasswordForEdit(pwInput ? pwInput.value : '', fileId);
+    if (!okPw) {
+        if (pwInput) { pwInput.value = ''; pwInput.focus(); }
+        return;
+    }
+    closeModal();
+
+    if (mode === 'input') {
+        const input = document.getElementById('localCompareInput');
+        const file = input && input.files && input.files[0];
+        if (!file) return;
+        await uploadUpdatedFileForId(fileId, file, () => {
+            const box = document.getElementById('localCompareResult');
+            if (box) box.style.display = 'none';
+        });
+    } else if (mode === 'linked') {
+        const handle = await getFileHandle(fileId);
+        if (!handle) {
+            toast('Linked file handle not found. Use Edit -> Upload New Version instead.', 'warning');
+            return;
+        }
+        try {
+            const file = await handle.getFile();
+            await uploadUpdatedFileForId(fileId, file, () => verifyAllVaultFiles());
+        } catch (err) {
+            toast('Could not read linked file: ' + err.message, 'error');
+        }
+    }
 }
 
 async function approveLocalFileInput(fileId) {
@@ -1127,10 +1304,7 @@ async function approveLocalFileInput(fileId) {
         toast('Please select your edited file first.', 'warning');
         return;
     }
-    await uploadUpdatedFileForId(fileId, file, () => {
-        const box = document.getElementById('localCompareResult');
-        if (box) box.style.display = 'none';
-    });
+    promptPasswordToApproveEdit(fileId, 'input');
 }
 
 async function approveLinkedLocalFile(fileId) {
@@ -1139,12 +1313,7 @@ async function approveLinkedLocalFile(fileId) {
         toast('Linked file handle not found. Use Edit -> Upload New Version instead.', 'warning');
         return;
     }
-    try {
-        const file = await handle.getFile();
-        await uploadUpdatedFileForId(fileId, file, () => verifyAllVaultFiles());
-    } catch (err) {
-        toast('Could not read linked file: ' + err.message, 'error');
-    }
+    promptPasswordToApproveEdit(fileId, 'linked');
 }
 
 async function uploadUpdatedFileForId(fileId, file, onSuccess) {

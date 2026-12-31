@@ -667,6 +667,35 @@ def demo_tamper_file(file_id: str):
     })
 
 
+@app.route("/demo/verify-password", methods=["POST"])
+def demo_verify_password():
+    """Verify the logged-in student's Vault password before sensitive actions like editing."""
+    actor = get_current_actor()
+    if not actor.two_factor_verified:
+        return jsonify({"ok": False, "error": {"message": "2FA verification required."}}), 403
+
+    payload = request.get_json(silent=True) or {}
+    password = str(payload.get("password") or "")
+    file_id = payload.get("file_id")
+
+    if not password or not authenticate_student_account(actor.actor_id, password):
+        service.logger.log_event(
+            event_type="ACCESS_DENIED",
+            outcome="DENIED",
+            correlation_id=f"pw_{secrets.token_hex(6)}",
+            actor_id=actor.actor_id,
+            student_id=actor.actor_id,
+            file_id=file_id,
+            details={"action": "authorized_edit", "reason": "invalid_password"},
+        )
+        return jsonify({
+            "ok": False,
+            "error": {"code": "INVALID_PASSWORD", "message": "Incorrect Vault password. Edit blocked!"},
+        }), 403
+
+    return jsonify({"ok": True})
+
+
 @app.route("/demo/remove/<file_id>", methods=["POST"])
 def demo_remove_from_vault(file_id: str):
     """Remove a tracked file from the Vault/app only (never touches the user's PC file)."""
@@ -710,8 +739,8 @@ def demo_remove_from_vault(file_id: str):
     # 3. Remove metadata records from SQLite
     with service.metadata._lock:  # noqa: SLF001
         conn = service.metadata._conn  # noqa: SLF001
-        conn.execute("DELETE FROM restoration_records WHERE file_id = ?", (file_id,))
-        conn.execute("DELETE FROM integrity_reports WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM restoration_history WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM integrity_checks WHERE file_id = ?", (file_id,))
         conn.execute("DELETE FROM backup_versions WHERE file_id = ?", (file_id,))
         conn.execute("DELETE FROM tracked_files WHERE file_id = ?", (file_id,))
         conn.commit()
