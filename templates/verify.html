@@ -20,13 +20,18 @@
         .auth-card {
             width: 100%;
             max-width: 460px;
-            background: rgba(15, 23, 42, 0.88);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            border: 1px solid rgba(56, 189, 248, 0.25);
-            border-radius: 20px;
+            background:
+                linear-gradient(148deg, var(--gloss), transparent 22% 78%, rgba(255, 237, 213, 0.06)),
+                rgba(45, 34, 31, 0.64);
+            backdrop-filter: blur(22px) saturate(1.3);
+            -webkit-backdrop-filter: blur(22px) saturate(1.3);
+            border: 1px solid var(--border-rim);
+            border-radius: 28px;
             padding: 40px 34px;
-            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65), 0 0 30px rgba(56, 189, 248, 0.12);
+            box-shadow:
+                inset 1px 1px 1px var(--edge-light),
+                inset -1px -1px 1px var(--edge-shade),
+                0 28px 72px rgba(10, 4, 3, 0.58);
             text-align: center;
             position: relative;
             z-index: 1;
@@ -37,19 +42,19 @@
             width: 60px;
             height: 60px;
             margin: 0 auto 16px;
-            background: rgba(16, 185, 129, 0.12);
-            border: 1px solid var(--emerald);
-            border-radius: 18px;
+            background: linear-gradient(145deg, #1e7461, #08443a);
+            border: 1px solid rgba(196, 248, 231, 0.5);
+            border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 0 25px var(--emerald-glow);
+            box-shadow: 0 6px 18px rgba(8, 68, 58, 0.35);
         }
 
         .lock-icon-wrap svg {
-            width: 30px;
-            height: 30px;
-            color: var(--emerald);
+            width: 28px;
+            height: 28px;
+            color: #ffffff;
         }
 
         h2.auth-heading {
@@ -154,9 +159,9 @@
         input.otp-field {
             width: 100%;
             padding: 14px;
-            background: #090f1d;
+            background: rgba(34, 25, 23, 0.72);
             border: 1px solid var(--border-subtle);
-            border-radius: 12px;
+            border-radius: 14px;
             color: var(--cyan);
             font-family: 'JetBrains Mono', monospace;
             font-size: 30px;
@@ -169,21 +174,21 @@
         input.otp-field:focus {
             outline: none;
             border-color: var(--cyan);
-            box-shadow: 0 0 16px var(--cyan-glow);
-            background: #0d1527;
+            box-shadow: 0 0 0 3px rgba(117, 218, 192, 0.18);
+            background: rgba(42, 31, 29, 0.9);
         }
 
         .btn-verify {
             width: 100%;
             padding: 14px;
-            border: none;
-            border-radius: 11px;
-            background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+            border: 1px solid rgba(196, 248, 231, 0.45);
+            border-radius: 999px;
+            background: linear-gradient(145deg, #1e7461, #08443a);
             color: #ffffff;
             font-size: 15px;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
-            box-shadow: 0 4px 15px rgba(16, 185, 129, 0.35);
+            box-shadow: inset 0 1px 1px rgba(214, 252, 240, 0.35), 0 8px 22px rgba(8, 68, 58, 0.38);
             transition: all 0.2s ease;
             display: flex;
             align-items: center;
@@ -192,8 +197,8 @@
         }
 
         .btn-verify:hover {
-            background: linear-gradient(135deg, #047857 0%, #059669 100%);
-            box-shadow: 0 6px 20px rgba(16, 185, 129, 0.5);
+            background: linear-gradient(145deg, #248872, #0d5446);
+            box-shadow: 0 10px 26px rgba(8, 68, 58, 0.5);
             transform: translateY(-1px);
         }
 

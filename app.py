@@ -331,12 +331,28 @@ def login():
 
         user = authenticate_student_account(identifier, password)
         if not user:
+            service.logger.log_event(
+                event_type="USER_LOGIN",
+                outcome="FAILED",
+                correlation_id=f"auth_{secrets.token_hex(6)}",
+                actor_id=identifier.upper(),
+                student_id=identifier.upper(),
+                details={"reason": "invalid_credentials"},
+            )
             return render_template(
                 "login.html",
                 identifier=identifier,
                 error="Invalid USN/Email or password. If you are new, please Sign Up first.",
             )
 
+        service.logger.log_event(
+            event_type="USER_LOGIN",
+            outcome="SUCCESS_2FA_PENDING",
+            correlation_id=f"auth_{secrets.token_hex(6)}",
+            actor_id=user["student_id"],
+            student_id=user["student_id"],
+            details={"email": user["college_email"]},
+        )
         _start_2fa_session(user["student_id"], user["student_name"], user["college_email"])
         return redirect(url_for("verify_demo"))
 
@@ -389,6 +405,14 @@ def signup():
                 error=err_msg,
             )
 
+        service.logger.log_event(
+            event_type="USER_SIGNUP",
+            outcome="SUCCESS",
+            correlation_id=f"auth_{secrets.token_hex(6)}",
+            actor_id=student_id,
+            student_id=student_id,
+            details={"email": college_email},
+        )
         _start_2fa_session(student_id, student_name, college_email)
         return redirect(url_for("verify_demo"))
 
@@ -417,8 +441,24 @@ def verify_demo():
             session["two_factor_verified"] = True
             session.pop("otp", None)
             session.pop("otp_expiry", None)
+            service.logger.log_event(
+                event_type="TWO_FACTOR_VERIFIED",
+                outcome="SUCCESS",
+                correlation_id=f"auth_{secrets.token_hex(6)}",
+                actor_id=student_id,
+                student_id=student_id,
+                details={"delivery_mode": delivery_mode},
+            )
             return redirect(url_for("dashboard"))
         else:
+            service.logger.log_event(
+                event_type="TWO_FACTOR_VERIFIED",
+                outcome="FAILED",
+                correlation_id=f"auth_{secrets.token_hex(6)}",
+                actor_id=student_id,
+                student_id=student_id,
+                details={"reason": "incorrect_otp"},
+            )
             error_message = "Incorrect passcode. Please check your email and try again."
 
     return render_template(
@@ -470,6 +510,16 @@ def dashboard():
 
 @app.route("/logout")
 def logout():
+    student_id = session.get("student_id")
+    if student_id:
+        service.logger.log_event(
+            event_type="USER_LOGOUT",
+            outcome="SUCCESS",
+            correlation_id=f"auth_{secrets.token_hex(6)}",
+            actor_id=student_id,
+            student_id=student_id,
+            details={},
+        )
     session.clear()
     return redirect(url_for("login"))
 
@@ -526,6 +576,16 @@ def demo_compare_local_file(file_id: str):
     expected_sha256 = tracked.last_known_good_sha256 or ""
     match = bool(expected_sha256 and secrets.compare_digest(local_sha256, expected_sha256))
 
+    service.logger.log_event(
+        event_type="LOCAL_FILE_CHECK",
+        outcome="VERIFIED" if match else "TAMPERED_LOCAL_FILE",
+        correlation_id=f"chk_{secrets.token_hex(6)}",
+        actor_id=actor.actor_id,
+        student_id=actor.actor_id,
+        file_id=file_id,
+        details={"filename": tracked.filename, "uploaded_filename": uploaded.filename, "match": match},
+    )
+
     return jsonify({
         "ok": True,
         "data": {
@@ -552,6 +612,15 @@ def demo_download_file(file_id: str):
     sandbox_path = service.guard.resolve_sandbox_path(actor.actor_id, tracked.relative_path)
     if not sandbox_path.exists():
         abort(404)
+    service.logger.log_event(
+        event_type="FILE_DOWNLOADED",
+        outcome="SUCCESS",
+        correlation_id=f"dl_{secrets.token_hex(6)}",
+        actor_id=actor.actor_id,
+        student_id=actor.actor_id,
+        file_id=file_id,
+        details={"filename": tracked.filename},
+    )
     return send_file(sandbox_path, as_attachment=True, download_name=tracked.filename)
 
 
@@ -577,6 +646,16 @@ def demo_tamper_file(file_id: str):
     )
     sandbox_path.write_text(simulated_ransomware_payload, encoding="utf-8")
 
+    service.logger.log_event(
+        event_type="DEMO_TAMPER_SIMULATED",
+        outcome="SIMULATED_ATTACK",
+        correlation_id=f"sim_{secrets.token_hex(6)}",
+        actor_id=actor.actor_id,
+        student_id=actor.actor_id,
+        file_id=file_id,
+        details={"filename": tracked.filename},
+    )
+
     return jsonify({
         "ok": True,
         "data": {
@@ -584,6 +663,75 @@ def demo_tamper_file(file_id: str):
             "filename": tracked.filename,
             "sandbox_path": str(sandbox_path),
             "message": f"Simulated ransomware tampering applied to live sandbox file '{tracked.filename}'.",
+        },
+    })
+
+
+@app.route("/demo/remove/<file_id>", methods=["POST"])
+def demo_remove_from_vault(file_id: str):
+    """Remove a tracked file from the Vault/app only (never touches the user's PC file)."""
+    import shutil
+
+    actor = get_current_actor()
+    if not actor.two_factor_verified:
+        return jsonify({"ok": False, "error": {"message": "2FA verification required."}}), 403
+
+    tracked = service.metadata.get_tracked_file(file_id)
+    if not tracked or tracked.student_id != actor.actor_id:
+        return jsonify({"ok": False, "error": {"message": "File not found or access denied."}}), 404
+
+    payload = request.get_json(silent=True) or {}
+    password = str(payload.get("password") or "")
+    if not password or not authenticate_student_account(actor.actor_id, password):
+        service.logger.log_event(
+            event_type="ACCESS_DENIED",
+            outcome="DENIED",
+            correlation_id=f"rm_{secrets.token_hex(6)}",
+            actor_id=actor.actor_id,
+            student_id=actor.actor_id,
+            file_id=file_id,
+            details={"action": "remove_from_vault", "reason": "invalid_password", "filename": tracked.filename},
+        )
+        return jsonify({
+            "ok": False,
+            "error": {"code": "INVALID_PASSWORD", "message": "Incorrect Vault password. Removal blocked!"},
+        }), 403
+
+    # 1. Remove live sandbox copy
+    sandbox_path = service.guard.resolve_sandbox_path(actor.actor_id, tracked.relative_path)
+    if sandbox_path.exists():
+        sandbox_path.unlink(missing_ok=True)
+
+    # 2. Remove local vault backup directory for this file (if present)
+    vault_file_dir = service.config.vault_root / actor.actor_id / file_id
+    if vault_file_dir.exists():
+        shutil.rmtree(vault_file_dir, ignore_errors=True)
+
+    # 3. Remove metadata records from SQLite
+    with service.metadata._lock:  # noqa: SLF001
+        conn = service.metadata._conn  # noqa: SLF001
+        conn.execute("DELETE FROM restoration_records WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM integrity_reports WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM backup_versions WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM tracked_files WHERE file_id = ?", (file_id,))
+        conn.commit()
+
+    service.logger.log_event(
+        event_type="FILE_REMOVED_FROM_VAULT",
+        outcome="SUCCESS",
+        correlation_id=f"rm_{secrets.token_hex(6)}",
+        actor_id=actor.actor_id,
+        student_id=actor.actor_id,
+        file_id=file_id,
+        details={"filename": tracked.filename, "pc_file_untouched": True},
+    )
+
+    return jsonify({
+        "ok": True,
+        "data": {
+            "file_id": file_id,
+            "filename": tracked.filename,
+            "message": f"Removed '{tracked.filename}' from Vault. Your computer file was not touched.",
         },
     })
 

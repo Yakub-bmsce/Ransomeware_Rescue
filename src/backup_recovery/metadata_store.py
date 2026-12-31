@@ -200,7 +200,10 @@ class SQLiteMetadataStore(MetadataStore):
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA foreign_keys = ON")
-            self._conn.execute("PRAGMA journal_mode = WAL")
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.OperationalError:
+                pass
             self._conn.executescript(SCHEMA_SQL)
             self._conn.commit()
 

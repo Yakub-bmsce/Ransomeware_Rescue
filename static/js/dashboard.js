@@ -90,14 +90,14 @@ async function checkLinkedDiskFile(fileId) {
 }
 
 // Tab Navigation
-function switchTab(tabId) {
+function switchTab(tabId, opts = {}) {
     document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
     
     const targetPane = document.getElementById(tabId);
     if (targetPane) targetPane.classList.add('active');
 
-    const tabList = ['tabFiles', 'tabUpload', 'tabIntegrity', 'tabRecovery', 'tabThreat', 'tabAudit'];
+    const tabList = ['tabFiles', 'tabUpload', 'tabIntegrity', 'tabRecovery', 'tabAudit'];
     const btnIndex = tabList.indexOf(tabId);
     const buttons = document.querySelectorAll('.tab-btn');
     if (btnIndex >= 0 && buttons[btnIndex]) {
@@ -105,9 +105,31 @@ function switchTab(tabId) {
     }
 
     if (tabId === 'tabFiles') loadFiles();
-    if (tabId === 'tabIntegrity') verifyAllVaultFiles();
+    if (tabId === 'tabIntegrity' && !opts.skipAutoVerify) verifyAllVaultFiles();
     if (tabId === 'tabRecovery') loadRestorationHistory();
     if (tabId === 'tabAudit') loadSecurityEvents();
+}
+
+// 3-second Continuous Cyber Tamper Alert Beep (Web Audio API)
+function playTamperAlertBeep() {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.setValueAtTime(0.18, now + 2.9);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 3.0);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 3.0);
+        setTimeout(() => { try { ctx.close(); } catch {} }, 3150);
+    } catch { /* ignore if browser blocks audio before first click */ }
 }
 
 // Toast Notifications
@@ -221,15 +243,15 @@ async function loadDashboardMetrics() {
     if (!res || !res.data) return;
 
     const d = res.data;
-    const fileCount = d.file_count ?? d.total_files ?? 0;
-    const backupCount = d.backup_count ?? d.total_backups ?? 0;
+    const fileCount = d.total_files ?? d.file_count ?? 0;
+    const backupCount = fileCount;
     
     const statFiles = document.getElementById('statFiles');
     const statBackups = document.getElementById('statBackups');
     if (statFiles) statFiles.textContent = fileCount;
     if (statBackups) statBackups.textContent = backupCount;
     
-    const threatLocked = d.threat_locked_count ?? d.threat_count ?? 0;
+    const threatLocked = d.threat_locked_files ?? d.threat_locked_count ?? d.threat_count ?? 0;
     const threatEl = document.getElementById('statThreat');
     if (threatEl) {
         if (threatLocked > 0) {
@@ -321,13 +343,12 @@ async function loadFiles() {
                 </td>
                 <td>${threatBadge}</td>
                 <td>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="btn btn-secondary btn-sm" onclick="previewSandboxFile('${escapeHtml(f.file_id)}')" title="View Live Sandbox File">Preview</button>
-                        <button class="btn btn-secondary btn-sm" onclick="openEditModal('${escapeHtml(f.file_id)}', '${escapeHtml(f.filename)}')" title="Edit / Upload New Version (Authorized)" style="border-color:var(--cyan); color:var(--cyan);">Edit</button>
-                        <button class="btn btn-secondary btn-sm" onclick="createManualBackup('${escapeHtml(f.file_id)}')" title="Create Snapshot">Snapshot</button>
+                    <div class="actions-row">
                         <button class="btn btn-emerald btn-sm" onclick="verifySingleFile('${escapeHtml(f.file_id)}')" title="Verify SHA-256">Verify</button>
-                        <button class="btn btn-secondary btn-sm" onclick="openVersionsModal('${escapeHtml(f.file_id)}', '${escapeHtml(f.filename)}')">Versions</button>
-                        <button class="btn btn-sm" onclick="jumpToRecovery('${escapeHtml(f.file_id)}')" style="background:#2563eb;">Restore</button>
+                        <button class="btn btn-sm" onclick="jumpToRecovery('${escapeHtml(f.file_id)}')" style="background:#2563eb; color:#ffffff; border-color:rgba(147,197,253,0.45);">Restore</button>
+                        <div class="more-menu-wrap">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleRowMenu(event, '${escapeHtml(f.file_id)}', '${escapeHtml(f.filename)}')" title="More actions">&#8943;</button>
+                        </div>
                     </div>
                 </td>
             `;
@@ -413,9 +434,10 @@ async function verifySingleFile(fileId) {
                 statIntegrity.textContent = 'TAMPERED!';
                 statIntegrity.style.color = 'var(--rose)';
             }
+            playTamperAlertBeep();
             toast(`ALERT: Tampering detected for ${fileId} (${r.status})!`, 'error');
         }
-        switchTab('tabIntegrity');
+        switchTab('tabIntegrity', { skipAutoVerify: true });
         renderIntegrityRows([r]);
     }
 }
@@ -515,6 +537,7 @@ async function compareLocalFileHash() {
                         </button>
                     </div>
                 `;
+                playTamperAlertBeep();
                 toast('ALERT: Hash mismatch detected on your local file!', 'error');
             }
         }
@@ -524,7 +547,7 @@ async function compareLocalFileHash() {
 }
 
 // Verify All Vault Files (1-Click checks all linked computer files + sandbox files!)
-async function verifyAllVaultFiles() {
+async function verifyAllVaultFiles(opts = {}) {
     const res = await api('/verify-all', 'POST', {}, 'Audit All Vault Files');
     const tbody = document.getElementById('integrityTableBody');
 
@@ -555,13 +578,16 @@ async function verifyAllVaultFiles() {
             statIntegrity.textContent = `${Math.round(((reports.length - tampered.length) / reports.length) * 100)}%`;
             statIntegrity.style.color = 'var(--rose)';
         }
+        playTamperAlertBeep();
         toast(`ALERT: ${tampered.length} file(s) exhibited tampering or hash mismatches!`, 'error');
     } else {
         if (statIntegrity) {
             statIntegrity.textContent = '100%';
             statIntegrity.style.color = 'var(--emerald)';
         }
-        toast('All registered vault files verified authentic & intact.', 'success');
+        if (!opts.silentIfClean) {
+            toast('All registered vault files verified authentic & intact.', 'success');
+        }
     }
 }
 
@@ -820,31 +846,144 @@ async function runAutomatedSweep() {
     }
 }
 
+function formatAuditEvent(ev) {
+    const type = String(ev.event_type || '');
+    const outcome = String(ev.outcome || 'OK');
+    const d = ev.details || {};
+    const cachedFile = ev.file_id ? registeredFilesCache.find(f => f.file_id === ev.file_id) : null;
+    const resolvedName = d.filename || d.uploaded_filename || (cachedFile ? cachedFile.filename : '');
+    const fileLabel = resolvedName ? `"${resolvedName}"` : (ev.file_id ? ev.file_id : 'file');
+    const verTag = d.version_number ? `v${d.version_number}` : '';
+
+    const labels = {
+        USER_SIGNUP: 'Account Created',
+        USER_LOGIN: 'Sign In',
+        TWO_FACTOR_VERIFIED: '2FA Verification',
+        USER_LOGOUT: 'Signed Out',
+        BACKUP_CREATED: 'Backup Saved',
+        INTEGRITY_VERIFIED: 'Integrity Check',
+        INTEGRITY_ALERT: 'Ransomware / Tampering Alert',
+        LOCAL_FILE_CHECK: 'PC File Check',
+        FILE_RECOVERED: 'File Restored',
+        FILE_DOWNLOADED: 'File Downloaded',
+        THREAT_LOCK_ENABLED: 'File Locked',
+        THREAT_ALERT: 'Threat Alert',
+        ACCESS_DENIED: 'Access Blocked',
+        DEMO_TAMPER_SIMULATED: 'Simulated Ransomware Attack',
+        FILE_REMOVED_FROM_VAULT: 'Removed from Vault',
+    };
+
+    let title = labels[type] || type.replaceAll('_', ' ');
+    let summary = '';
+
+    if (type === 'USER_SIGNUP') {
+        summary = d.email ? `Registered account (${d.email})` : 'New student account registered';
+    } else if (type === 'USER_LOGIN') {
+        summary = outcome === 'FAILED' ? 'Wrong USN/email or password' : 'Password accepted, waiting for 2FA code';
+    } else if (type === 'TWO_FACTOR_VERIFIED') {
+        summary = outcome === 'FAILED' ? 'Incorrect 2FA code entered' : '2FA passcode verified';
+    } else if (type === 'USER_LOGOUT') {
+        summary = 'Logged out of Student Vault';
+    } else if (type === 'BACKUP_CREATED') {
+        const reason = String(d.trigger_reason || '');
+        if (reason === 'auto_post_modify') {
+            title = 'Edited by You (New Version)';
+            summary = `You edited ${fileLabel} — saved encrypted ${verTag || 'new version'}`;
+        } else if (reason === 'auto_pre_modify') {
+            title = 'Pre-Edit Safety Backup';
+            summary = `Saved safety backup ${verTag} for ${fileLabel} before editing`.trim();
+        } else if (reason === 'auto_upload') {
+            title = 'File Uploaded & Backed Up';
+            summary = `Uploaded ${fileLabel} and saved encrypted ${verTag || 'v1'}`;
+        } else if (reason === 'auto_scheduled') {
+            title = 'Auto-Sweep Backup';
+            summary = `Scheduled sweep saved ${verTag || 'backup'} for ${fileLabel}`;
+        } else if (reason.includes('manual')) {
+            title = 'Manual Snapshot';
+            summary = `Saved manual snapshot ${verTag} for ${fileLabel}`.trim();
+        } else {
+            summary = `Encrypted backup ${verTag} saved for ${fileLabel}`.trim();
+        }
+    } else if (type === 'INTEGRITY_VERIFIED') {
+        summary = `${fileLabel} matches clean backup`;
+    } else if (type === 'INTEGRITY_ALERT') {
+        summary = `Ransomware / unauthorized change detected on ${fileLabel}!`;
+    } else if (type === 'LOCAL_FILE_CHECK') {
+        if (d.match) {
+            summary = `PC file ${fileLabel} matches vault`;
+        } else {
+            title = 'Ransomware / PC Tampering Alert';
+            summary = `PC file ${fileLabel} was modified outside the vault!`;
+        }
+    } else if (type === 'FILE_RECOVERED') {
+        const rVer = d.restored_version_number ? `v${d.restored_version_number}` : 'clean version';
+        summary = `Restored ${rVer} of ${fileLabel} (damaged copy quarantined)`;
+    } else if (type === 'FILE_DOWNLOADED') {
+        summary = `Downloaded clean copy of ${fileLabel}`;
+    } else if (type === 'FILE_REMOVED_FROM_VAULT') {
+        summary = `Removed ${fileLabel} from Vault (PC file untouched)`;
+    } else if (type === 'THREAT_LOCK_ENABLED' || type === 'THREAT_ALERT') {
+        summary = d.reason || `Locked ${fileLabel} to protect backups`;
+    } else if (type === 'ACCESS_DENIED') {
+        summary = d.reason ? `Blocked (${d.reason.replaceAll('_', ' ')})` : 'Unauthorized action blocked';
+    } else {
+        summary = d.reason || d.action || (ev.file_id ? `Action on ${fileLabel}` : 'Vault activity recorded');
+    }
+
+    const isBad = ['ERROR', 'DENIED', 'FAILED', 'TAMPERED_LIVE_FILE', 'TAMPERED_LOCAL_FILE', 'SIMULATED_ATTACK', 'THREAT_LOCKED', 'TAMPERED'].includes(outcome)
+        || type === 'INTEGRITY_ALERT';
+    const isPending = outcome === 'SUCCESS_2FA_PENDING';
+
+    let statusText = 'Passed';
+    if (isBad) statusText = (outcome.includes('TAMPER') || type === 'INTEGRITY_ALERT') ? 'Tampered' : (outcome === 'DENIED' ? 'Blocked' : 'Alert');
+    else if (isPending) statusText = 'Pending 2FA';
+
+    let timeText = '';
+    if (ev.timestamp) {
+        const dt = new Date(ev.timestamp);
+        if (!Number.isNaN(dt.getTime())) {
+            timeText = dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        } else {
+            timeText = ev.timestamp.substring(0, 16).replace('T', ' ');
+        }
+    }
+
+    return {
+        timeText,
+        title,
+        statusText,
+        isBad,
+        isPending,
+        summary,
+    };
+}
+
 // Security Audit Events
 async function loadSecurityEvents() {
     const res = await api('/events', 'GET', null, 'Security Audit Telemetry');
     const tbody = document.getElementById('auditTableBody');
 
     if (!res || !res.data || !res.data.events || res.data.events.length === 0) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="empty-state"><p>No security event logs found.</p></td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><p>No activity recorded yet.</p></td></tr>`;
         return;
     }
 
     if (tbody) tbody.innerHTML = '';
-    res.data.events.slice(-40).reverse().forEach(ev => {
+    res.data.events.slice(0, 60).forEach(ev => {
         const tr = document.createElement('tr');
-        const isErr = ev.outcome === 'ERROR';
-        const outcomeBadge = isErr 
-            ? `<span class="badge badge-tampered">ERROR</span>` 
-            : `<span class="badge badge-verified">${escapeHtml(ev.outcome || 'OK')}</span>`;
+        const info = formatAuditEvent(ev);
+        const outcomeBadge = info.isBad
+            ? `<span class="badge badge-tampered">${escapeHtml(info.statusText)}</span>`
+            : info.isPending
+                ? `<span class="badge badge-active">${escapeHtml(info.statusText)}</span>`
+                : `<span class="badge badge-verified">${escapeHtml(info.statusText)}</span>`;
 
         tr.innerHTML = `
-            <td><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(ev.timestamp ? ev.timestamp.substring(0, 19).replace('T', ' ') : '')}</span></td>
-            <td><strong style="color:var(--cyan); font-size:12px;">${escapeHtml(ev.event_type || '')}</strong></td>
+            <td><span style="font-size:12px; color:var(--text-muted);">${escapeHtml(info.timeText)}</span></td>
+            <td><strong style="color:var(--cyan); font-size:13px;">${escapeHtml(info.title)}</strong></td>
             <td>${outcomeBadge}</td>
             <td><span style="font-size:12px; color:#cbd5e1;">${escapeHtml(ev.actor_id || '')}</span></td>
-            <td><span class="code-hash">${escapeHtml(ev.correlation_id ? ev.correlation_id.substring(0, 12) + '...' : '-')}</span></td>
-            <td><span style="font-size:11px; color:#94a3b8;">${escapeHtml(JSON.stringify(ev.details || {}))}</span></td>
+            <td><span style="font-size:12px; color:var(--text-body);" title="${escapeHtml(ev.correlation_id || '')}">${escapeHtml(info.summary)}</span></td>
         `;
         if (tbody) tbody.appendChild(tr);
     });
@@ -929,18 +1068,43 @@ function utf8ToBase64(str) {
     return btoa(bin);
 }
 
+async function syncLinkedDiskFile(fileId, contentData) {
+    const handle = await getFileHandle(fileId);
+    if (!handle || !handle.createWritable) return false;
+    try {
+        let perm = await handle.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted') {
+            perm = await handle.requestPermission({ mode: 'readwrite' });
+        }
+        if (perm !== 'granted') return false;
+        const writable = await handle.createWritable();
+        await writable.write(contentData);
+        await writable.close();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 async function submitAuthorizedTextEdit(fileId) {
     const textarea = document.getElementById('editFileTextarea');
     if (!textarea) return;
-    const b64 = utf8ToBase64(textarea.value);
+    const textVal = textarea.value;
+    const b64 = utf8ToBase64(textVal);
 
     const res = await api(`/files/${encodeURIComponent(fileId)}`, 'PUT', {
         content_b64: b64
     }, 'Authorized File Edit');
 
     if (res && res.ok) {
+        const synced = await syncLinkedDiskFile(fileId, new TextEncoder().encode(textVal));
         closeModal();
-        toast('Authorized edit saved! New encrypted snapshot created and status remains PROTECTED.', 'success');
+        toast(
+            synced
+                ? 'Authorized edit saved to Vault & your PC file! Status stays VERIFIED.'
+                : 'Authorized edit saved to Vault! (PC copy was not overwritten.)',
+            'success'
+        );
         await loadDashboardMetrics();
         await loadFiles();
     }
@@ -1005,6 +1169,159 @@ async function uploadUpdatedFileForId(fileId, file, onSuccess) {
         }
     } catch (err) {
         toast('Error saving updated version: ' + err.message, 'error');
+    }
+}
+
+async function deleteFileHandle(fileId) {
+    linkedFileHandles.delete(fileId);
+    try {
+        const db = await openHandleDB();
+        if (!db) return;
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').delete(fileId);
+    } catch { /* ignore */ }
+}
+
+let activeRowMenuFileId = null;
+
+function getFloatingRowMenu() {
+    let menu = document.getElementById('floatingRowMenu');
+    if (!menu) {
+        menu = document.createElement('div');
+        menu.id = 'floatingRowMenu';
+        menu.className = 'more-menu-dropdown';
+        document.body.appendChild(menu);
+    }
+    return menu;
+}
+
+function closeAllRowMenus() {
+    activeRowMenuFileId = null;
+    const menu = document.getElementById('floatingRowMenu');
+    if (menu) menu.classList.remove('open');
+}
+
+function toggleRowMenu(event, fileId, filename) {
+    event.stopPropagation();
+    const menu = getFloatingRowMenu();
+    if (activeRowMenuFileId === fileId && menu.classList.contains('open')) {
+        closeAllRowMenus();
+        return;
+    }
+
+    activeRowMenuFileId = fileId;
+    menu.innerHTML = '';
+
+    const items = [
+        { label: 'Preview', fn: () => previewSandboxFile(fileId) },
+        { label: 'Edit', fn: () => openEditModal(fileId, filename) },
+        { label: 'Snapshot', fn: () => createManualBackup(fileId) },
+        { label: 'Versions', fn: () => openVersionsModal(fileId, filename) },
+        { label: 'Remove', danger: true, fn: () => removeFileFromVault(fileId, filename) },
+    ];
+
+    items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = item.danger ? 'more-menu-item danger' : 'more-menu-item';
+        btn.textContent = item.label;
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            closeAllRowMenus();
+            item.fn();
+        };
+        menu.appendChild(btn);
+    });
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    menu.classList.add('open');
+    const menuWidth = 160;
+    const menuHeight = 195;
+    const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
+    const top = (rect.bottom + menuHeight > window.innerHeight)
+        ? Math.max(12, rect.top - menuHeight - 6)
+        : rect.bottom + 6;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+}
+
+document.addEventListener('click', () => closeAllRowMenus());
+
+function removeFileFromVault(fileId, filename) {
+    const modalTitle = document.getElementById('modalTitle');
+    const body = document.getElementById('modalBody');
+    const modal = document.getElementById('quickModal');
+
+    if (modalTitle) modalTitle.textContent = 'Remove File From Vault';
+    if (body) {
+        body.innerHTML = `
+            <p style="font-size:13.5px; color:var(--text-body); line-height:1.6; margin-bottom:14px;">
+                Are you sure you want to remove <strong>${escapeHtml(filename || fileId)}</strong> from your Student Vault account?<br>
+                <span style="color:var(--text-muted); font-size:12px;">This removes it from the website and deletes its vault backups. <strong>Your original file on your computer will NOT be touched.</strong></span>
+            </p>
+            <label class="field-label" for="removeConfirmPassword">Confirm Your Vault Password</label>
+            <input type="password" id="removeConfirmPassword" class="text-input" placeholder="Enter your Vault password" autocomplete="off" style="margin-bottom:14px;">
+            <div style="display:flex; justify-content:flex-end; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                <button type="button" class="btn btn-rose" onclick="confirmRemoveFileFromVault('${escapeHtml(fileId)}')">Yes, Remove from Vault</button>
+            </div>
+        `;
+        setTimeout(() => document.getElementById('removeConfirmPassword')?.focus(), 50);
+    }
+    if (modal) modal.style.display = 'flex';
+}
+
+async function confirmRemoveFileFromVault(fileId) {
+    const pwInput = document.getElementById('removeConfirmPassword');
+    const password = pwInput ? pwInput.value : '';
+    if (!password) {
+        toast('Please enter your Vault password to remove this file.', 'warning');
+        pwInput?.focus();
+        return;
+    }
+
+    try {
+        const resp = await fetch(`/demo/remove/${encodeURIComponent(fileId)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password })
+        });
+        const data = await resp.json();
+        const outputEl = document.getElementById('rawJsonOutput');
+        if (outputEl) outputEl.textContent = JSON.stringify({ http_status: resp.status, ...data }, null, 2);
+
+        if (resp.ok && data.ok !== false) {
+            closeModal();
+            await deleteFileHandle(fileId);
+            const integrityBody = document.getElementById('integrityTableBody');
+            if (integrityBody) {
+                integrityBody.innerHTML = `<tr><td colspan="6" class="empty-state"><p>Click "Audit All Sandbox Files" or verify individual files to view integrity telemetry.</p></td></tr>`;
+            }
+            const statIntegrity = document.getElementById('statIntegrity');
+            if (statIntegrity) {
+                statIntegrity.textContent = '100%';
+                statIntegrity.style.color = 'var(--emerald)';
+            }
+            const localCompareBox = document.getElementById('localCompareResult');
+            if (localCompareBox) localCompareBox.style.display = 'none';
+            toast(data.data?.message || 'Removed from Vault (your PC file was not touched).', 'success');
+            await loadDashboardMetrics();
+            await loadFiles();
+            await loadSecurityEvents();
+        } else {
+            if (resp.status === 403) {
+                playTamperAlertBeep();
+                await loadSecurityEvents();
+            }
+            toast(data.error?.message || 'Failed to remove file from Vault.', 'error');
+            if (pwInput) {
+                pwInput.value = '';
+                pwInput.focus();
+            }
+        }
+    } catch (err) {
+        closeModal();
+        toast('Error removing file: ' + err.message, 'error');
     }
 }
 
@@ -1142,4 +1459,5 @@ window.addEventListener('DOMContentLoaded', async () => {
     await checkStatus();
     await loadDashboardMetrics();
     await loadFiles();
+    await verifyAllVaultFiles({ silentIfClean: true });
 });

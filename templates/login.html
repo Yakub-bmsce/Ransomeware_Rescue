@@ -20,13 +20,18 @@
         .auth-card {
             width: 100%;
             max-width: 480px;
-            background: rgba(15, 23, 42, 0.88);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            border: 1px solid rgba(56, 189, 248, 0.25);
-            border-radius: 18px;
+            background:
+                linear-gradient(148deg, var(--gloss), transparent 22% 78%, rgba(255, 237, 213, 0.06)),
+                rgba(45, 34, 31, 0.64);
+            backdrop-filter: blur(22px) saturate(1.3);
+            -webkit-backdrop-filter: blur(22px) saturate(1.3);
+            border: 1px solid var(--border-rim);
+            border-radius: 28px;
             padding: 38px 34px;
-            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65), 0 0 30px rgba(56, 189, 248, 0.12);
+            box-shadow:
+                inset 1px 1px 1px var(--edge-light),
+                inset -1px -1px 1px var(--edge-shade),
+                0 28px 72px rgba(10, 4, 3, 0.58);
             position: relative;
             z-index: 1;
             animation: fadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -36,28 +41,26 @@
             width: 58px;
             height: 58px;
             margin: 0 auto 14px;
-            background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(16, 185, 129, 0.15));
-            border: 1px solid var(--cyan);
-            border-radius: 16px;
+            background: var(--pick-bg);
+            border: 1px solid rgba(255, 255, 255, 0.7);
+            border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 0 25px var(--cyan-glow);
+            box-shadow: inset 0 1px 0 #ffffff, 0 6px 18px rgba(10, 4, 3, 0.28);
         }
 
         .brand-icon-wrap svg {
-            width: 30px;
-            height: 30px;
-            color: var(--cyan);
+            width: 28px;
+            height: 28px;
+            color: var(--pick-ink);
         }
 
         .auth-title {
-            font-size: 24px;
-            font-weight: 700;
+            font-size: 25px;
+            font-weight: 800;
             letter-spacing: -0.5px;
-            background: linear-gradient(135deg, #ffffff 40%, var(--cyan) 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            color: var(--text-heading);
             text-align: center;
         }
 
@@ -70,13 +73,13 @@
 
         .college-tag {
             display: table;
-            margin: 8px auto 22px;
-            padding: 3px 12px;
-            border-radius: 20px;
-            background: rgba(56, 189, 248, 0.1);
-            border: 1px solid rgba(56, 189, 248, 0.3);
+            margin: 10px auto 22px;
+            padding: 4px 14px;
+            border-radius: 999px;
+            background: rgba(117, 218, 192, 0.14);
+            border: 1px solid rgba(117, 218, 192, 0.32);
             font-size: 11px;
-            font-weight: 600;
+            font-weight: 700;
             color: var(--cyan);
             letter-spacing: 0.5px;
             text-transform: uppercase;
@@ -114,10 +117,10 @@
         .input-field-wrap input {
             width: 100%;
             padding: 12px 14px 12px 42px;
-            background: #090f1d;
+            background: rgba(34, 25, 23, 0.72);
             border: 1px solid var(--border-subtle);
-            border-radius: 9px;
-            color: #ffffff;
+            border-radius: 12px;
+            color: var(--text-heading);
             font-size: 14px;
             transition: all 0.2s ease;
         }
@@ -125,22 +128,22 @@
         .input-field-wrap input:focus {
             outline: none;
             border-color: var(--cyan);
-            box-shadow: 0 0 12px var(--cyan-glow);
-            background: #0d1527;
+            box-shadow: 0 0 0 3px rgba(117, 218, 192, 0.18);
+            background: rgba(42, 31, 29, 0.9);
         }
 
         .btn-submit {
             width: 100%;
             padding: 13px;
             margin-top: 10px;
-            border: none;
-            border-radius: 10px;
-            background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+            border: 1px solid rgba(196, 248, 231, 0.45);
+            border-radius: 999px;
+            background: linear-gradient(145deg, #1e7461, #08443a);
             color: #ffffff;
             font-size: 15px;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
-            box-shadow: 0 4px 15px rgba(37, 99, 235, 0.35);
+            box-shadow: inset 0 1px 1px rgba(214, 252, 240, 0.35), 0 8px 22px rgba(8, 68, 58, 0.38);
             transition: all 0.2s ease;
             display: flex;
             align-items: center;
@@ -149,16 +152,16 @@
         }
 
         .btn-submit:hover {
-            background: linear-gradient(135deg, #0369a1 0%, #1d4ed8 100%);
-            box-shadow: 0 6px 20px rgba(37, 99, 235, 0.5);
+            background: linear-gradient(145deg, #248872, #0d5446);
+            box-shadow: 0 10px 26px rgba(8, 68, 58, 0.5);
             transform: translateY(-1px);
         }
 
         .email-notice {
             margin-top: 18px;
-            background: rgba(56, 189, 248, 0.05);
-            border: 1px solid rgba(56, 189, 248, 0.2);
-            border-radius: 9px;
+            background: rgba(78, 61, 56, 0.35);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
             padding: 11px 13px;
             font-size: 12px;
             color: var(--text-muted);
@@ -232,9 +235,10 @@
                         placeholder="e.g. 1WA25CS128 or rayan@bmsce.ac.in" 
                         value="{{ identifier or '' }}"
                         required 
-                        autocomplete="username"
+                        autocomplete="off"
                         autofocus
                     >
+                    <div id="savedHints" style="display:none; position:absolute; left:0; right:0; top:calc(100% + 4px); background:#0d1527; border:1px solid rgba(56,189,248,0.35); border-radius:9px; padding:6px; z-index:20; box-shadow:0 10px 25px rgba(0,0,0,0.6);"></div>
                 </div>
             </div>
 
@@ -251,7 +255,7 @@
                         name="password" 
                         placeholder="Enter your password" 
                         required 
-                        autocomplete="current-password"
+                        autocomplete="off"
                     >
                 </div>
             </div>
@@ -292,5 +296,67 @@
             </div>
         </div>
     </div>
+
+    <script>
+        (function () {
+            const KEY = "sv_saved_identifiers";
+            const input = document.getElementById("identifier");
+            const box = document.getElementById("savedHints");
+            const form = document.querySelector("form");
+
+            function loadSaved() {
+                try {
+                    const items = JSON.parse(localStorage.getItem(KEY) || "[]");
+                    return Array.isArray(items) ? items : [];
+                } catch {
+                    return [];
+                }
+            }
+
+            function renderHints() {
+                const saved = loadSaved();
+                if (!box || saved.length === 0) {
+                    if (box) box.style.display = "none";
+                    return;
+                }
+                box.innerHTML = "";
+                saved.forEach((val) => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.textContent = val;
+                    btn.style.cssText = "display:block; width:100%; text-align:left; background:transparent; border:none; color:#e2e8f0; padding:7px 10px; border-radius:6px; font-size:13px; cursor:pointer;";
+                    btn.onmouseenter = () => { btn.style.background = "rgba(56,189,248,0.15)"; };
+                    btn.onmouseleave = () => { btn.style.background = "transparent"; };
+                    btn.onmousedown = (e) => {
+                        e.preventDefault();
+                        input.value = val;
+                        box.style.display = "none";
+                        document.getElementById("password")?.focus();
+                    };
+                    box.appendChild(btn);
+                });
+                box.style.display = "block";
+            }
+
+            if (input) {
+                input.addEventListener("focus", renderHints);
+                input.addEventListener("mouseenter", renderHints);
+                input.addEventListener("blur", () => {
+                    setTimeout(() => { if (box) box.style.display = "none"; }, 150);
+                });
+            }
+
+            if (form && input) {
+                form.addEventListener("submit", () => {
+                    const val = input.value.trim();
+                    if (!val) return;
+                    const updated = [val, ...loadSaved().filter((x) => x !== val)].slice(0, 5);
+                    try {
+                        localStorage.setItem(KEY, JSON.stringify(updated));
+                    } catch { /* ignore */ }
+                });
+            }
+        })();
+    </script>
 </body>
 </html>
