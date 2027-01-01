@@ -115,7 +115,10 @@ class SecurityEventLogger:
                 raw_line = raw_line.strip()
                 if not raw_line:
                     continue
-                record = json.loads(raw_line)
+                try:
+                    record = json.loads(raw_line)
+                except json.JSONDecodeError:
+                    continue
                 if event_type and record.get("event_type") != event_type:
                     continue
                 events.append(record)
