@@ -180,7 +180,33 @@ def send_otp_email(to_email: str, otp: str, student_name: str, usn: str) -> tupl
     </div>
     """
 
-    # 1. Try Brevo HTTPS Email API first (works on Render Free Tier where SMTP ports are blocked)
+    # 0. Try free Google Apps Script / HTTPS Mail Webhook first (if configured)
+    mail_webhook_url = os.environ.get("MAIL_WEBHOOK_URL", "").strip()
+    if mail_webhook_url:
+        try:
+            import json
+            import urllib.request
+
+            payload = json.dumps({
+                "to": to_email,
+                "subject": subject,
+                "html": html_body,
+                "text": plain_body,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                mail_webhook_url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 400:
+                    print(f"[WEBHOOK MAIL DISPATCH] Email sent to {to_email}", flush=True)
+                    return True, "live_webhook"
+        except Exception as exc:
+            print(f"[WEBHOOK MAIL ERROR] Could not deliver email to {to_email} ({exc}).", flush=True)
+
+    # 1. Try Brevo HTTPS Email API (works on Render Free Tier where SMTP ports are blocked)
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     if brevo_key:
         try:
