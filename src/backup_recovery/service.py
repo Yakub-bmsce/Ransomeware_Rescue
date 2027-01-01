@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -47,6 +48,7 @@ from .models import (
 from .path_guard import SandboxGuard, validate_identifier
 from .security_logging import SecurityEventLogger
 from .storage_backends import LocalVaultStorageAdapter, StorageBackend
+from .upload_scanner import scan_upload
 
 ALLOWED_ROLES = {"student", "faculty", "admin", "system_scheduler"}
 
@@ -180,6 +182,30 @@ class BackupRecoveryService:
                 f"File size exceeds maximum permitted limit ({self.config.max_file_size_bytes} bytes)."
             )
 
+    def _screen(
+        self, actor: ActorContext, student_id: str, filename: str, data: bytes, correlation_id: str
+    ) -> None:
+        """Reject suspicious bytes before they reach the sandbox or the backup chain."""
+        host = os.environ.get("CLAMAV_HOST")
+        result = scan_upload(filename, data, clamav=(host, 3310) if host else None)
+        if result["verdict"] == "allow":
+            return
+        self.logger.log_event(
+            event_type="UPLOAD_REJECTED",
+            outcome="BLOCKED",
+            correlation_id=correlation_id,
+            actor_id=actor.actor_id,
+            student_id=student_id,
+            details=result,
+        )
+        error = ValidationError(
+            "File rejected by security screening: " + "; ".join(result["reasons"]),
+            correlation_id=correlation_id,
+        )
+        error.error_code = "UPLOAD_REJECTED"
+        error.http_status = 422
+        raise error
+
     @staticmethod
     def _atomic_write_bytes(target: Path, data: bytes) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -226,7 +252,10 @@ class BackupRecoveryService:
 
         rel = relative_path or safe_filename
         sandbox_path = self.guard.resolve_sandbox_path(safe_student, rel)
-        self._atomic_write_bytes(sandbox_path, raw_bytes)
+        target_name = self._validate_filename_and_extension(sandbox_path.name)
+        self._screen(actor, safe_student, safe_filename, raw_bytes, corr_id)
+        if target_name != safe_filename:
+            self._screen(actor, safe_student, target_name, raw_bytes, corr_id)
 
         assigned_file_id = validate_identifier(file_id, "file_id") if file_id else new_id("file")
         now = utc_now_iso()
@@ -235,6 +264,14 @@ class BackupRecoveryService:
         existing = self.metadata.get_tracked_file(assigned_file_id)
         if existing and existing.student_id != safe_student:
             raise AccessDeniedError("File ID is already owned by another student.", correlation_id=corr_id)
+        if (existing and existing.threat_locked) or any(
+            f.threat_locked and f.relative_path == stored_rel
+            for f in self.metadata.list_tracked_files(safe_student)
+        ):
+            raise ThreatLockError(
+                "File is threat-locked; uploads are paused until recovery.", correlation_id=corr_id
+            )
+        self._atomic_write_bytes(sandbox_path, raw_bytes)
 
         tracked = existing or TrackedFile(
             file_id=assigned_file_id,
@@ -284,6 +321,7 @@ class BackupRecoveryService:
         safe_filename = self._validate_filename_and_extension(sandbox_path.name)
         raw_bytes = sandbox_path.read_bytes()
         self._validate_file_size(len(raw_bytes))
+        self._screen(actor, safe_student, safe_filename, raw_bytes, corr_id)
 
         assigned_file_id = validate_identifier(file_id, "file_id") if file_id else new_id("file")
         now = utc_now_iso()
@@ -363,6 +401,7 @@ class BackupRecoveryService:
 
         raw_bytes = sandbox_path.read_bytes()
         self._validate_file_size(len(raw_bytes))
+        self._screen(actor, tracked.student_id, tracked.filename, raw_bytes, corr_id)
 
         effective_force = force if force is not None else (trigger_reason == BackupTrigger.MANUAL.value)
         return self._create_backup_snapshot(
@@ -405,6 +444,7 @@ class BackupRecoveryService:
 
         raw_new = bytes(new_content)
         self._validate_file_size(len(raw_new))
+        self._screen(actor, tracked.student_id, tracked.filename, raw_new, corr_id)
 
         sandbox_path = self.guard.resolve_sandbox_path(tracked.student_id, tracked.relative_path)
         # Pre-modify snapshot if live file drifted cleanly since last backup
@@ -414,6 +454,8 @@ class BackupRecoveryService:
             if tracked.last_known_good_sha256 and not constant_time_hash_equals(
                 tracked.last_known_good_sha256, live_sha
             ):
+                # Never save a tampered live file as "known good"
+                self._screen(actor, tracked.student_id, tracked.filename, live_bytes, corr_id)
                 self._create_backup_snapshot(
                     actor=actor,
                     tracked=tracked,
@@ -563,11 +605,20 @@ class BackupRecoveryService:
             tracked.last_known_good_version_id,
         }
         pruned_count = 0
+        # Recent versions are never pruned, so a burst of uploads cannot flush clean history
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            days=getattr(self.config, "min_retention_days", 7)
+        )
         # Walk from oldest to newest
         for candidate in reversed(active):
             if len(active) - pruned_count <= self.config.max_versions_per_file:
                 break
             if candidate.is_pinned or candidate.version_id in protected_ids:
+                continue
+            created = datetime.fromisoformat(str(candidate.created_at).replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created > cutoff:
                 continue
             self.storage.delete_object(candidate.storage_key)
             self.metadata.mark_version_status(candidate.version_id, status="PRUNED")

@@ -32,6 +32,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_DEFAULT_REGION=us-east-1
       - VAULT_STORAGE_MODE=floci_cloud_storage_adapter
+      - CLAMAV_HOST=clamav
     volumes:
       - ./app.py:/app/app.py
       - ./templates:/app/templates
