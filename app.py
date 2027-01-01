@@ -165,7 +165,80 @@ def send_otp_email(to_email: str, otp: str, student_name: str, usn: str) -> tupl
         f"BMS College of Engineering (BMSCE)"
     )
 
-    # If live SMTP credentials are provided, attempt real email delivery
+    # Build HTML body once for HTTPS API or SMTP
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; background:#0f172a; color:#ffffff; padding:28px; border-radius:12px; max-width:520px; margin:auto; border:1px solid #334155;">
+        <h2 style="color:#38bdf8; margin-top:0;">Student Vault Verification</h2>
+        <p style="color:#cbd5e1; font-size:14px;">Dear <strong>{student_name}</strong> (USN: <code>{usn}</code>),</p>
+        <p style="color:#cbd5e1; font-size:14px;">Your single-use 6-digit authentication passcode is:</p>
+        <div style="background:#090f1d; border:1px solid #38bdf8; padding:16px; border-radius:10px; font-size:32px; font-weight:bold; letter-spacing:10px; color:#10b981; text-align:center; font-family:monospace; margin:20px 0;">
+            {otp}
+        </div>
+        <p style="color:#94a3b8; font-size:12px;">This passcode expires in <strong>5 minutes</strong>. If you did not initiate this request, please contact the cybersecurity team immediately.</p>
+        <hr style="border:none; border-top:1px solid #1e293b; margin:20px 0;">
+        <p style="font-size:11px; color:#64748b;">BMS College of Engineering &bull; Defensive Cyber Lab</p>
+    </div>
+    """
+
+    # 0. Try free Google Apps Script / HTTPS Mail Webhook first (if configured)
+    mail_webhook_url = os.environ.get("MAIL_WEBHOOK_URL", "").strip()
+    if mail_webhook_url:
+        try:
+            import json
+            import urllib.request
+
+            payload = json.dumps({
+                "to": to_email,
+                "subject": subject,
+                "html": html_body,
+                "text": plain_body,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                mail_webhook_url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 400:
+                    print(f"[WEBHOOK MAIL DISPATCH] Email sent to {to_email}", flush=True)
+                    return True, "live_webhook"
+        except Exception as exc:
+            print(f"[WEBHOOK MAIL ERROR] Could not deliver email to {to_email} ({exc}).", flush=True)
+
+    # 1. Try Brevo HTTPS Email API (works on Render Free Tier where SMTP ports are blocked)
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        try:
+            import json
+            import urllib.request
+
+            sender_email = os.environ.get("SMTP_FROM", smtp_user or "vault-security@bmsce.ac.in").strip()
+            payload = json.dumps({
+                "sender": {"name": "Student Vault Security", "email": sender_email},
+                "to": [{"email": to_email, "name": student_name}],
+                "subject": subject,
+                "htmlContent": html_body,
+                "textContent": plain_body,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.brevo.com/v3/smtp/email",
+                data=payload,
+                headers={
+                    "accept": "application/json",
+                    "api-key": brevo_key,
+                    "content-type": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                if 200 <= resp.status < 300:
+                    print(f"[BREVO HTTPS DISPATCH] Email sent to {to_email}", flush=True)
+                    return True, "live_brevo"
+        except Exception as exc:
+            print(f"[BREVO HTTPS ERROR] Could not deliver email to {to_email} ({exc}).", flush=True)
+
+    # 2. If live SMTP credentials are provided, attempt real email delivery
     if smtp_user and smtp_pass:
         try:
             import smtplib
@@ -177,19 +250,6 @@ def send_otp_email(to_email: str, otp: str, student_name: str, usn: str) -> tupl
             msg["From"] = from_addr
             msg["To"] = to_email
 
-            html_body = f"""
-            <div style="font-family: Arial, sans-serif; background:#0f172a; color:#ffffff; padding:28px; border-radius:12px; max-width:520px; margin:auto; border:1px solid #334155;">
-                <h2 style="color:#38bdf8; margin-top:0;">Student Vault Verification</h2>
-                <p style="color:#cbd5e1; font-size:14px;">Dear <strong>{student_name}</strong> (USN: <code>{usn}</code>),</p>
-                <p style="color:#cbd5e1; font-size:14px;">Your single-use 6-digit authentication passcode is:</p>
-                <div style="background:#090f1d; border:1px solid #38bdf8; padding:16px; border-radius:10px; font-size:32px; font-weight:bold; letter-spacing:10px; color:#10b981; text-align:center; font-family:monospace; margin:20px 0;">
-                    {otp}
-                </div>
-                <p style="color:#94a3b8; font-size:12px;">This passcode expires in <strong>5 minutes</strong>. If you did not initiate this request, please contact the cybersecurity team immediately.</p>
-                <hr style="border:none; border-top:1px solid #1e293b; margin:20px 0;">
-                <p style="font-size:11px; color:#64748b;">BMS College of Engineering &bull; Defensive Cyber Lab</p>
-            </div>
-            """
             msg.attach(MIMEText(plain_body, "plain"))
             msg.attach(MIMEText(html_body, "html"))
 
@@ -200,10 +260,10 @@ def send_otp_email(to_email: str, otp: str, student_name: str, usn: str) -> tupl
                 server.login(smtp_user, smtp_pass)
                 server.send_message(msg)
 
-            print(f"[LIVE SMTP DISPATCH] Real email successfully sent to {to_email} via {smtp_host}")
+            print(f"[LIVE SMTP DISPATCH] Real email successfully sent to {to_email} via {smtp_host}", flush=True)
             return True, "live_smtp"
         except Exception as exc:
-            print(f"[LIVE SMTP ERROR] Could not deliver email to {to_email} ({exc}). Falling back to console.")
+            print(f"[LIVE SMTP ERROR] Could not deliver email to {to_email} ({exc}). Falling back to console.", flush=True)
 
     # Fallback when SMTP is not configured in .env
     print("\n" + "=" * 65)
