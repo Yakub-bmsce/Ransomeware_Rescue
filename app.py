@@ -295,7 +295,34 @@ def get_current_actor():
 USERS_DB_PATH = BASE_DIR / "runtime_vault" / "metadata" / "users.db"
 
 
+def _get_pg_conn():
+    """Return a PostgreSQL connection if DATABASE_URL (e.g. Neon) is configured."""
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    if not db_url:
+        return None
+    import psycopg
+    return psycopg.connect(db_url)
+
+
 def _init_users_db() -> None:
+    pg_conn = _get_pg_conn()
+    if pg_conn is not None:
+        with pg_conn:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        student_id TEXT PRIMARY KEY,
+                        student_name TEXT NOT NULL,
+                        college_email TEXT NOT NULL UNIQUE,
+                        password_hash TEXT NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL
+                    )
+                    """
+                )
+        pg_conn.close()
+        return
+
     USERS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(USERS_DB_PATH) as conn:
         conn.execute(
@@ -318,6 +345,25 @@ _init_users_db()
 def create_student_account(student_id: str, student_name: str, college_email: str, password: str) -> tuple[bool, str]:
     """Register a new student account with hashed password. Returns (ok, error_message)."""
     _init_users_db()
+    pg_conn = _get_pg_conn()
+    if pg_conn is not None:
+        try:
+            with pg_conn:
+                with pg_conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM users WHERE student_id = %s", (student_id,))
+                    if cur.fetchone():
+                        return False, f"An account with USN '{student_id}' is already registered. Please sign in."
+                    cur.execute("SELECT 1 FROM users WHERE college_email = %s", (college_email,))
+                    if cur.fetchone():
+                        return False, f"An account with email '{college_email}' is already registered. Please sign in."
+                    cur.execute(
+                        "INSERT INTO users (student_id, student_name, college_email, password_hash, created_at) VALUES (%s, %s, %s, %s, %s)",
+                        (student_id, student_name, college_email, generate_password_hash(password), time.time()),
+                    )
+            return True, ""
+        finally:
+            pg_conn.close()
+
     with sqlite3.connect(USERS_DB_PATH) as conn:
         existing_usn = conn.execute(
             "SELECT 1 FROM users WHERE student_id = ?", (student_id,)
@@ -343,6 +389,25 @@ def authenticate_student_account(identifier: str, password: str) -> dict | None:
     """Authenticate by USN or college email + password. Returns user dict or None."""
     _init_users_db()
     ident_clean = identifier.strip()
+    pg_conn = _get_pg_conn()
+    if pg_conn is not None:
+        try:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    "SELECT student_id, student_name, college_email, password_hash FROM users WHERE student_id = %s OR college_email = %s",
+                    (ident_clean.upper(), ident_clean.lower()),
+                )
+                row = cur.fetchone()
+            if not row or not check_password_hash(row[3], password):
+                return None
+            return {
+                "student_id": row[0],
+                "student_name": row[1],
+                "college_email": row[2],
+            }
+        finally:
+            pg_conn.close()
+
     with sqlite3.connect(USERS_DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
