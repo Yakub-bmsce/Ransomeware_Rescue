@@ -268,6 +268,12 @@
             </button>
         </form>
 
+        <form method="POST" action="{{ url_for('demo_login') }}" style="margin-top:10px;">
+            <button type="submit" class="btn btn-secondary" style="width:100%; padding:11px; font-size:13px;">
+                <span>Quick Demo Login (USN: DEMO101 &bull; Pass: demo1234)</span>
+            </button>
+        </form>
+
         <div style="margin-top:16px; text-align:center; font-size:13px; color:var(--text-muted);">
             New student? <a href="{{ url_for('signup') }}" style="color:var(--cyan); text-decoration:none; font-weight:600;">Create Vault Account (Sign Up)</a>
         </div>

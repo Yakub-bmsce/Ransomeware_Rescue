@@ -484,6 +484,35 @@ def login():
     return render_template("login.html")
 
 
+@app.route("/demo-login", methods=["POST"])
+def demo_login():
+    """One-click demo session for live presentations (Demo USN: DEMO101, Pass: demo1234)."""
+    demo_usn = "DEMO101"
+    demo_name = "Demo Student"
+    demo_email = "demo@bmsce.ac.in"
+    demo_pw = "demo1234"
+
+    # Ensure demo account exists in SQLite/Neon so Edit/Remove password checks work
+    create_student_account(demo_usn, demo_name, demo_email, demo_pw)
+
+    session["student_name"] = demo_name
+    session["student_id"] = demo_usn
+    session["college_email"] = demo_email
+    session["two_factor_verified"] = True
+    session.pop("otp", None)
+    session.pop("otp_expiry", None)
+
+    service.logger.log_event(
+        event_type="USER_LOGIN",
+        outcome="SUCCESS",
+        correlation_id=f"demo_{secrets.token_hex(6)}",
+        actor_id=demo_usn,
+        student_id=demo_usn,
+        details={"mode": "quick_demo_login"},
+    )
+    return redirect(url_for("dashboard"))
+
+
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
     if request.method == "POST":
