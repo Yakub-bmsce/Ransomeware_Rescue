@@ -1612,6 +1612,7 @@ window.addEventListener('DOMContentLoaded', async () => {
                     await loadFiles();
                     switchTab('tabFiles');
                 } else {
+                    playTamperAlertBeep();
                     toast(data.error?.message || 'File upload failed', 'error');
                 }
             } catch (err) {
